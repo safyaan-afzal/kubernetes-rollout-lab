@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rollout-lab
+  namespace: rollout-lab
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: rollout-lab.localtest.me   # resolves to 127.0.0.1, so no /etc/hosts edit needed
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: rollout-lab
+                port:
+                  name: http

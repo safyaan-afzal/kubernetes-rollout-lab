@@ -1,0 +1,39 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: rollout-lab
+  namespace: rollout-lab
+spec:
+  groups:
+    - name: rollout-lab
+      rules:
+        - alert: RolloutLabPodsNotReady
+          expr: |
+            kube_deployment_status_replicas_unavailable{namespace="rollout-lab", deployment="rollout-lab"} > 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "rollout-lab has unavailable replicas"
+            description: >-
+              Deployment replicas are unavailable. Check `kubectl rollout status deploy/rollout-lab -n rollout-lab`
+              and roll back with `make rollback`.
+        - alert: RolloutLabStalledRollout
+          expr: |
+            kube_deployment_status_condition{namespace="rollout-lab", deployment="rollout-lab", condition="Progressing", status="false"} == 1
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "rollout-lab deployment is not progressing"
+            description: "Check deployment conditions and consider rolling back."
+        - alert: RolloutLabHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{namespace="rollout-lab", path="/", code=~"5.."}[5m]))
+              /
+            sum(rate(http_requests_total{namespace="rollout-lab", path="/"}[5m])) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "More than 5% of rollout-lab root requests are failing"

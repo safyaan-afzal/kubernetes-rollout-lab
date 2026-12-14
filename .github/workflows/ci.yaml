@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Application tests
+        run: make test
+
+  e2e:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          version: v0.31.0
+          cluster_name: rollout-lab
+          config: kind-config.yaml
+          node_image: kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+      - name: Install ingress and metrics server, build and deploy
+        run: make ingress metrics-server build deploy
+      - name: Validate release, traffic and rollback
+        run: make e2e
+      - name: Debug output on failure
+        if: failure()
+        run: |
+          kubectl --context kind-rollout-lab -n rollout-lab get all -o wide || true
+          kubectl --context kind-rollout-lab -n rollout-lab describe pods || true
+          kubectl --context kind-rollout-lab -n rollout-lab logs -l app.kubernetes.io/name=rollout-lab --tail=50 || true
+          kubectl --context kind-rollout-lab -n traefik logs deploy/traefik --tail=100 || true
+          kubectl --context kind-rollout-lab get events -A --sort-by=.lastTimestamp || true

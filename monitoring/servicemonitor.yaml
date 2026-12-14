@@ -1,0 +1,13 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rollout-lab
+  namespace: rollout-lab
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rollout-lab
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

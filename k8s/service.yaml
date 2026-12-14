@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rollout-lab
+  namespace: rollout-lab
+  labels:
+    app.kubernetes.io/name: rollout-lab
+spec:
+  selector:
+    app.kubernetes.io/name: rollout-lab
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

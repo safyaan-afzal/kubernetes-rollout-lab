@@ -1,0 +1,9 @@
+.git
+.github
+k8s
+monitoring
+docs
+app/test_app.py
+**/__pycache__
+
+scripts

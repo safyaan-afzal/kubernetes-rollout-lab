@@ -1,0 +1,113 @@
+# rollout-lab
+
+A small, self-contained project for practising the Kubernetes workflow I use day to day on AWS
+(safe releases, alarms, rollback, observability), on a local [kind](https://kind.sigs.k8s.io/) cluster.
+
+It deploys a tiny HTTP service and exercises: rolling updates with sampled availability checks, a deliberately bad
+release that is contained and rolled back, probes, resource limits, autoscaling, graceful shutdown,
+Prometheus/Grafana monitoring with an alert, and a CI pipeline that tests the application and the ingress/rollout/rollback path. HPA scaling and monitoring are separate manual demos.
+
+```mermaid
+flowchart LR
+    U[Browser / curl] -->|rollout-lab.localtest.me:8080| I[Traefik]
+    I --> S[Service]
+    S --> P1[Pod]
+    S --> P2[Pod]
+    HPA[HPA<br/>2-5 replicas] -.scales.-> D[Deployment<br/>RollingUpdate]
+    D --> P1
+    D --> P2
+    PR[Prometheus] -->|scrapes /metrics| S
+    PR --> G[Grafana]
+    PR --> A[Alert rules]
+    GH[GitHub Actions] -->|build, test, kind e2e| D
+```
+
+## What's in the repo
+
+| Path | Purpose |
+| --- | --- |
+| `app/` | Python service (standard library only) with `/healthz`, `/readyz`, `/metrics`, graceful SIGTERM handling, and unit tests |
+| `Dockerfile` | Slim image, fixed non-root user |
+| `k8s/` | Deployment, Service, Ingress, ConfigMap, HPA, PodDisruptionBudget, Kustomize |
+| `monitoring/` | kube-prometheus-stack values, ServiceMonitor, alert rules |
+| `.github/workflows/ci.yaml` | Unit tests, then a kind end-to-end run including a bad-release and rollback check |
+| `Makefile` | One command per step (`make help`) |
+| `docs/DESIGN.md` | Design decisions, trade-offs and what I would change for production |
+
+## Prerequisites
+
+Docker, [kind](https://kind.sigs.k8s.io/) v0.31.0 (or compatible), kubectl compatible with Kubernetes 1.35, Helm 3, Bash, curl, Python 3.12 and make. Allocate sufficient Docker CPU/RAM for three nodes (more if using monitoring). Host port 8080 must be free.
+
+## Run it
+
+```bash
+make test            # unit tests
+make up              # kind cluster, ingress, metrics-server, build, deploy
+curl --resolve rollout-lab.localtest.me:8080:127.0.0.1 http://rollout-lab.localtest.me:8080/
+```
+
+### Automated rollout verification
+
+On a fresh v1 cluster, run `make e2e` **instead of** steps 1–2 below. The script checks the v1 and v2 responses, samples HTTP traffic through the real ingress during both rollouts and rollback, requires `ProgressDeadlineExceeded`, and checks that healthy capacity remains available. It leaves the lab on v2. CI runs the same script. A passing run shows no failures in the sampled requests, not a universal zero-downtime guarantee.
+
+### 1. Normal release (aiming for zero downtime)
+
+```bash
+make release VERSION=v2
+make status
+```
+
+Because `maxUnavailable: 0` and `maxSurge: 1`, a new pod must pass its readiness probe before an old one is removed.
+
+### 2. Bad release, contained then rolled back
+
+```bash
+make bad-release     # wait for ProgressDeadlineExceeded (roughly a minute or more)
+make status          # old pods are still serving traffic
+make rollback        # kubectl rollout undo
+```
+
+This is the same idea as alarm-gated canary deployments with automatic rollback on AWS CodeDeploy,
+using Kubernetes primitives instead: readiness gates the rollout, and `progressDeadlineSeconds` marks it failed.
+
+### 3. Autoscaling
+
+```bash
+make load            # in one terminal
+kubectl --context kind-rollout-lab -n rollout-lab get hpa -w   # in another
+```
+
+Confirm metrics are available first with `kubectl --context kind-rollout-lab -n rollout-lab top pods`. Observe a scale-out if CPU crosses the target, then stop the load and allow the default scale-down stabilisation window (about 5 minutes).
+
+### 4. Monitoring
+
+```bash
+make monitoring
+kubectl --context kind-rollout-lab -n monitoring port-forward svc/monitoring-grafana 3000:80   # admin / admin
+```
+
+Open Grafana at http://localhost:3000. In another terminal run `kubectl --context kind-rollout-lab -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090` and open http://localhost:9090/targets. Confirm `rollout-lab` is scraped, then build a dashboard from
+`http_requests_total`, `app_info` and `kube_deployment_status_replicas_unavailable`.
+To exercise the alerts, run `make bad-release` and leave the rollout stalled. In Prometheus, check the `RolloutLabStalledRollout` rule and wait for its one-minute pending period plus rule evaluation time. `RolloutLabPodsNotReady` detects unavailable replicas after two minutes. The HTTP error-rate rule only includes `/` traffic, not readiness probe failures. Then `make rollback` and confirm the alerts clear. Alertmanager is deliberately disabled.
+
+### Clean up
+
+```bash
+make down
+```
+
+## Notes
+
+- Secrets are created at deploy time by `make deploy` and are never stored in git (`k8s/secret.example.yaml` is a placeholder).
+- App image tags are versioned (`v1`, `v2`); use a fresh tag for each release. The cluster image, metrics-server and Helm chart versions are pinned. The Python base image and GitHub action major tags still float.
+- `make deploy` bootstraps v1 and reapplies the declared replica count; use `make release VERSION=v3` (a new tag) for later releases rather than reapplying the base.
+- Make targets explicitly use `kind-$(CLUSTER)` so an unrelated current kubectl context is not targeted.
+- The container image is loaded straight into kind, so there is no registry in this lab.
+
+## What I learned
+
+_TODO: write this in your own words after you have run it. Two or three honest points are better than a long list, for example what surprised you about readiness probes, what you broke on purpose, and how Kubernetes rollout behaviour compares with CodeDeploy._
+
+## What I would do next
+
+_TODO: pick two or three from the "production gaps" list in `docs/DESIGN.md`._
