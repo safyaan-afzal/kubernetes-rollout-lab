@@ -1,6 +1,7 @@
 # Local-only HTTP entry point; kind maps localhost:8080 to this NodePort.
 service:
-  type: NodePort
+  spec:
+    type: NodePort
 ports:
   web:
     nodePort: 30080
