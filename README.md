@@ -1,5 +1,7 @@
 # rollout-lab
 
+[![CI](https://github.com/safyaan-afzal/kubernetes-rollout-lab/actions/workflows/ci.yaml/badge.svg)](https://github.com/safyaan-afzal/kubernetes-rollout-lab/actions/workflows/ci.yaml)
+
 A small, self-contained project for practising the Kubernetes workflow I use day to day on AWS
 (safe releases, alarms, rollback, observability), on a local [kind](https://kind.sigs.k8s.io/) cluster.
 
@@ -106,8 +108,14 @@ make down
 
 ## What I learned
 
-_TODO: write this in your own words after you have run it. Two or three honest points are better than a long list, for example what surprised you about readiness probes, what you broke on purpose, and how Kubernetes rollout behaviour compares with CodeDeploy._
+- **Readiness and liveness do different jobs.** Liveness decides whether the kubelet restarts a container; readiness decides whether the Service sends it traffic. In the bad-release test the new pods never became ready, so they never received traffic and were not restarted, and the old pods kept serving. With `maxUnavailable: 0`, that is what keeps a faulty release contained.
+- **Kubernetes detects a failed rollout but does not roll it back.** After `progressDeadlineSeconds` the Deployment reports `ProgressDeadlineExceeded`, but the bad ReplicaSet stays in place until someone runs `kubectl rollout undo`. That differs from AWS CodeDeploy, where a CloudWatch alarm can trigger the rollback automatically. Getting that behaviour on Kubernetes needs extra tooling such as Argo Rollouts or Flagger.
+- **Run the infrastructure in CI, not just the unit tests.** The unit tests passed, but my first Traefik install failed in CI because the chart expected the service type under `service.spec` rather than `service.type`. Only a real cluster in the pipeline caught it. The pipeline now runs the full release, bad release and rollback path and samples HTTP requests through the ingress. A passing run means no failures in the sampled requests, not a guarantee of zero downtime.
 
 ## What I would do next
 
-_TODO: pick two or three from the "production gaps" list in `docs/DESIGN.md`._
+- **Progressive delivery:** Argo Rollouts for canary releases with automatic, metric-driven rollback from Prometheus, closing the gap with CodeDeploy.
+- **GitOps:** Argo CD to reconcile cluster state from Git and detect configuration drift, instead of CI pushing changes.
+- **Production-shaped infrastructure:** run it on EKS provisioned with Terraform, with images in ECR and secrets from AWS Secrets Manager (via External Secrets Operator or the Secrets Store CSI driver) instead of Kubernetes Secrets created at deploy time.
+
+Other deliberate gaps, such as TLS, NetworkPolicy and image scanning, are listed in `docs/DESIGN.md`.
